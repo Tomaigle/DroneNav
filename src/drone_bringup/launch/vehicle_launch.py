@@ -20,6 +20,10 @@ RECORD_TOPICS = [
     "/mavros/battery",
     "/mavros/statustext/recv",
     "/rosout",
+    "vehicle/takeoff/_action/status",
+    "vehicle/takeoff/_action/feedback",
+    "mavros/extended_state",
+    "mavros/estimator_status",
 ]
 
 BAG_SPLIT_S = "300"

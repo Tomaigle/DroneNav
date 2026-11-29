@@ -10,3 +10,4 @@ vehicle:
     pose_lost_timeout_s: 1.0
     takeoff_alt_tolerance_m: 0.2
     takeoff_timeout_s: 15.0
+    position_source: "gps"
