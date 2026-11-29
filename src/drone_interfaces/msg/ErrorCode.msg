@@ -4,4 +4,5 @@ uint8 CODE_NOT_READY = 2
 uint8 CODE_PREEMPTED = 3
 uint8 CODE_REJECTED = 4
 uint8 CODE_LINK_LOST = 5
-uint8 code
+uint8 CODE_NOT_SET = 6
+uint8 code 6
