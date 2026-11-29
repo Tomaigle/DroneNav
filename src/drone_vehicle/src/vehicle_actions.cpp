@@ -1,3 +1,4 @@
+#include "drone_vehicle/action_utils.hpp"
 #include "drone_vehicle/time_utils.hpp"
 #include "drone_vehicle/vehicle_node.hpp"
 #include <atomic>
@@ -104,6 +105,8 @@ void VehicleNode::takeoff_execute(
     return;
   }
 
+  const bool armed_here = !is_armed();
+
   arm_disarm(true, err);
   if (fail_if_error(err, goal_handle, result)) {
     return;
@@ -113,10 +116,24 @@ void VehicleNode::takeoff_execute(
     return abort_preempted();
   }
 
+  if (goal_handle->is_canceling()) {
+    ErrorCode disarm_err;
+    if (armed_here) {
+      arm_disarm(false, disarm_err);
+    }
+    result->error.code = ErrorCode::CODE_PREEMPTED;
+    goal_handle->canceled(result);
+  }
+
   takeoff(goal->alt_relative_m, err);
   if (err.code != ErrorCode::CODE_OK) {
     ErrorCode disarm_err;
-    arm_disarm(false, disarm_err);
+    if (armed_here) {
+      arm_disarm(false, disarm_err);
+    } else {
+      set_mode("LOITER", disarm_err);
+    }
+
     result->error = err;
     goal_handle->abort(result);
     return;
@@ -146,6 +163,12 @@ void VehicleNode::takeoff_execute(
       if (stop_err.code != ErrorCode::CODE_OK) {
         RCLCPP_ERROR(get_logger(),
                      "takeoff cancel: LOITER failed, pilot take over");
+      }
+
+      const auto pose_now = current_pose();
+      if (armed_here and pose_now and pose_now->position.z - start_alt < 0.3) {
+        ErrorCode disarm_err;
+        arm_disarm(false, disarm_err);
       }
       result->error.code = ErrorCode::CODE_PREEMPTED;
       result->final_alt_m = feedback->current_alt_m;

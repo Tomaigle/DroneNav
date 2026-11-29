@@ -13,16 +13,17 @@
 #include <stdexcept>
 #include <string>
 
-namespace{
-template <typename T> void require_positive(const std::string &name, T value){
+namespace {
+template <typename T> void require_positive(const std::string &name, T value) {
   if (value <= 0) {
-    throw std::invalid_argument(name + " must be > 0, got: " +
-                                std::to_string(value));
+    throw std::invalid_argument(name +
+                                " must be > 0, got: " + std::to_string(value));
   }
 }
-}
+} // namespace
 
 namespace drone_vehicle {
+using drone_interfaces::msg::ErrorCode;
 
 VehicleNode::VehicleNode(const rclcpp::NodeOptions &options)
     : Node("vehicle", options) {
@@ -36,11 +37,25 @@ VehicleNode::VehicleNode(const rclcpp::NodeOptions &options)
   takeoff_timeout_s_ = declare_parameter("takeoff_timeout_s", 30.0);
   takeoff_alt_tolerance_m_ = declare_parameter("takeoff_alt_tolerance_m", 0.2);
 
+  const auto source = declare_parameter("position_source", "gps");
+  if (source == "gps") {
+    position_source_ = VehicleState::POSITION_SOURCE_GPS;
+  }
+  if (source == "extnav") {
+    position_source_ = VehicleState::POSITION_SOURCE_EXTNAV;
+  }
+  if (source == "flow") {
+    position_source_ = VehicleState::POSITION_SOURCE_FLOW;
+  } else {
+    throw std::invalid_argument(
+        "position_source must be gps|extnav|flow, got: " + source);
+  }
+
   require_positive("publish_rate_hz_", publish_rate_hz_);
   require_positive("pose_timeout_s_", pose_timeout_s_);
-  require_positive("state_timeout_s_",state_timeout_s_);
+  require_positive("state_timeout_s_", state_timeout_s_);
   require_positive("command_timeout_s_", command_timeout_s_);
-  require_positive("battery_cells_", battery_cells_); 
+  require_positive("battery_cells_", battery_cells_);
   require_positive("max_alt_m_", max_alt_m_);
   require_positive("pose_lost_timeout_s_", pose_lost_timeout_s_);
   require_positive("takeoff_timeout_s_", takeoff_timeout_s_);
@@ -174,18 +189,6 @@ bool VehicleNode::pose_fresh() { return current_pose().has_value(); }
 
 bool VehicleNode::ready_for_pos_control() { return link_ok() and pose_fresh(); }
 
-bool VehicleNode::fail_if_error(
-    const ErrorCode &err, const std::shared_ptr<GoalHandleTakeoff> &goal_handle,
-    const std::shared_ptr<TakeOffAction::Result> &result) {
-
-  if ((err.code == ErrorCode::CODE_OK)) {
-    return false;
-  }
-  result->error = err;
-  goal_handle->abort(result);
-  return true;
-}
-
 std::optional<geometry_msgs::msg::Pose> VehicleNode::current_pose() {
   geometry_msgs::msg::PoseStamped::ConstSharedPtr pose;
   SteadyTp stamp;
@@ -222,7 +225,7 @@ void VehicleNode::pose_cb(geometry_msgs::msg::PoseStamped::ConstSharedPtr msg) {
 
   std::lock_guard<std::mutex> lock(data_mutex_);
   last_pose_ = std::move(msg);
-  last_pose_time = std::chrono::steady_clock::now();
+  last_pose_time_ = std::chrono::steady_clock::now();
 }
 
 void VehicleNode::battery_cb(
@@ -231,6 +234,7 @@ void VehicleNode::battery_cb(
 
   std::lock_guard<std::mutex> lock(data_mutex_);
   last_battery_ = std::move(msg);
+  last_battery_time_ = std::chrono::steady_clock::now();
 }
 
 // TODO: real readiness/source from /mavros/estimator_status (EKF flags)
@@ -238,45 +242,50 @@ void VehicleNode::timer_cb() {
   mavros_msgs::msg::State::ConstSharedPtr state;
   geometry_msgs::msg::PoseStamped::ConstSharedPtr pose;
   sensor_msgs::msg::BatteryState::ConstSharedPtr battery;
-  SteadyTp state_time, pose_time;
+  SteadyTp state_time, battery_time;
   {
     std::lock_guard<std::mutex> lock(data_mutex_);
     state = last_state_;
     pose = last_pose_;
     battery = last_battery_;
     state_time = last_state_time_;
-    pose_time = last_pose_time_;
+    battery_time = last_battery_time_;
   }
 
   VehicleState msg;
   msg.header.stamp = now();
   msg.header.frame_id = "map";
 
+  const bool link = link_ok();
+  const bool pose_f = pose_fresh();
+
   if (state) {
-    const bool state_fresh = age_s(state_time) < state_timeout_s_;
-    if (!state_fresh) {
+    if (age_s(state_time) >= state_timeout_s_) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "state stale");
     }
     msg.armed = state->armed;
     msg.mode = state->mode;
-    msg.link_ok = link_ok();
   } else {
     msg.armed = false;
     msg.mode = "";
-    msg.link_ok = false;
   }
+  msg.link_ok = link;
 
-  if (battery) {
+  const bool battery_fresh = battery && age_s(battery_time) < state_timeout_s_;
+  if (battery && !battery_fresh) {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 2000, "battery stale");
+  }
+  if (battery_fresh) {
     msg.battery_percent = battery->percentage;
     msg.battery_voltage = battery->voltage;
     msg.battery_cell_voltage = battery->voltage / battery_cells_;
   } else {
-    msg.battery_percent = std::numeric_limits<float>::quiet_NaN();
-    msg.battery_voltage = std::numeric_limits<float>::quiet_NaN();
-    msg.battery_cell_voltage = std::numeric_limits<float>::quiet_NaN();
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    msg.battery_percent = nan;
+    msg.battery_voltage = nan;
+    msg.battery_cell_voltage = nan;
   }
 
-  bool pose_f = pose_fresh();
   if (pose) {
     msg.pose = pose->pose;
     if (!pose_f) {
@@ -284,8 +293,8 @@ void VehicleNode::timer_cb() {
     }
   }
 
-  msg.position_source = pose_f ? VehicleState::POSITION_SOURCE_GPS
-                               : VehicleState::POSITION_SOURCE_NONE;
+  msg.position_source =
+      pose_f ? position_source_ : VehicleState::POSITION_SOURCE_NONE;
   msg.ready_for_position_control = ready_for_pos_control();
 
   state_pub_->publish(msg);

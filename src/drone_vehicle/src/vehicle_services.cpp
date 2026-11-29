@@ -6,6 +6,7 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <rclcpp/client.hpp>
 #include <rclcpp/logging.hpp>
 #include <string>
 #include <thread>
@@ -22,6 +23,30 @@ void finish(const rclcpp::Logger &logger, ErrorCode &error, uint8_t code,
   } else {
     RCLCPP_WARN(logger, "%s: %s", service.c_str(), why.c_str());
   }
+}
+
+template <typename Pred> bool wait_until(Pred pred, double timeout_s) {
+  const auto deadline = deadline_after(timeout_s);
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (pred()) {
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  return pred();
+}
+
+template <typename SrvT>
+typename SrvT::Response::SharedPtr
+call_with_timeout(const typename rclcpp::Client<SrvT>::SharedPtr &client,
+                  typename SrvT::Request::SharedPtr request, double timeout_s) {
+  auto future = client->async_send_request(request);
+  if (future.wait_for(std::chrono::duration<double>(timeout_s)) !=
+      std::future_status::ready) {
+    client->remove_pending_request(future);
+    return nullptr;
+  }
+  return future.get();
 }
 } // namespace
 
@@ -47,26 +72,20 @@ void VehicleNode::set_mode(const std::string &mode, ErrorCode &error) {
 
   auto request = std::make_shared<MavSetMode::Request>();
   request->custom_mode = mode;
-  auto future = set_mode_client_->async_send_request(request);
 
-  if (future.wait_for(std::chrono::duration<double>(command_timeout_s_)) !=
-      std::future_status::ready) {
-    client->remove_pending_request;
+  auto response = call_with_timeout<MavSetMode>(set_mode_client_, request,
+                                                command_timeout_s_);
+  if (!response) {
     return finish(get_logger(), error, ErrorCode::CODE_TIMEOUT, srv,
                   "no response from mavros");
   }
-  if (!future.get()->mode_sent) {
+  if (!response->mode_sent) {
     return finish(get_logger(), error, ErrorCode::CODE_REJECTED, srv,
                   "mavros did not send mode");
   }
-
-  const auto deadline = deadline_after(command_timeout_s_);
-  while (std::chrono::steady_clock::now() < deadline) {
-    if (current_mode() == mode) {
-      return finish(get_logger(), error, ErrorCode::CODE_OK, srv,
-                    "mode confirmed");
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  if (wait_until([&] { return current_mode() == mode; }, command_timeout_s_)) {
+    return finish(get_logger(), error, ErrorCode::CODE_OK, srv,
+                  "mode confirmed");
   }
   return finish(get_logger(), error, ErrorCode::CODE_REJECTED, srv,
                 "FC did not switch (check MAVProxy console)");
@@ -107,27 +126,21 @@ void VehicleNode::arm_disarm(bool arm, ErrorCode &error) {
 
   auto request = std::make_shared<MavCommandBool::Request>();
   request->value = arm;
-  auto future = arming_client_->async_send_request(request);
 
-  if (future.wait_for(std::chrono::duration<double>(command_timeout_s_)) !=
-      std::future_status::ready) {
-    client->remove_pending_request;
+  auto response = call_with_timeout<MavCommandBool>(arming_client_, request,
+                                                    command_timeout_s_);
+
+  if (!response) {
     return finish(get_logger(), error, ErrorCode::CODE_TIMEOUT, srv,
                   "no response from mavros");
   }
-  const auto response = future.get();
   if (!response->success) {
     return finish(get_logger(), error, ErrorCode::CODE_REJECTED, srv,
                   "FC refused (MAV_RESULT " + std::to_string(response->result) +
                       ", check MAVProxy console)");
   }
-
-  const auto deadline = deadline_after(command_timeout_s_);
-  while (std::chrono::steady_clock::now() < deadline) {
-    if (is_armed() == arm) {
-      return finish(get_logger(), error, ErrorCode::CODE_OK, srv, "confirmed");
-    }
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  if (wait_until([&] { return is_armed() == arm; }, command_timeout_s_)) {
+    return finish(get_logger(), error, ErrorCode::CODE_OK, srv, "confirmed");
   }
   return finish(get_logger(), error, ErrorCode::CODE_REJECTED, srv,
                 "state did not change");
@@ -155,7 +168,6 @@ void VehicleNode::takeoff(double alt, ErrorCode &error) {
 
   if (future.wait_for(std::chrono::duration<double>(command_timeout_s_)) !=
       std::future_status::ready) {
-    client->remove_pending_request;
     return finish(get_logger(), error, ErrorCode::CODE_TIMEOUT, srv,
                   "no response from mavros");
   }

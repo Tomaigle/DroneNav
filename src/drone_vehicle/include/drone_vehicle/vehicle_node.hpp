@@ -1,8 +1,8 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -10,6 +10,7 @@
 #include <rclcpp_action/server_goal_handle.hpp>
 #include <rclcpp_action/types.hpp>
 #include <string>
+#include <thread>
 
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
@@ -95,6 +96,9 @@ private:
   sensor_msgs::msg::BatteryState::ConstSharedPtr last_battery_;
   SteadyTp last_state_time_{};
   SteadyTp last_pose_time_{};
+  SteadyTp last_battery_time_{};
+
+  uint8_t position_source_;
 
   std::mutex data_mutex_;
 
@@ -121,10 +125,6 @@ private:
   bool is_armed();
   bool pose_fresh();
   bool ready_for_pos_control();
-
-  bool fail_if_error(const ErrorCode &err,
-                     const std::shared_ptr<GoalHandleTakeoff> &goal_handle,
-                     const std::shared_ptr<TakeOffAction::Result> &result);
 
   rclcpp_action::GoalResponse
   takeoff_handle_goal(const rclcpp_action::GoalUUID &uuid,
