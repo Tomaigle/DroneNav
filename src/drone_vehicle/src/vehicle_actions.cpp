@@ -1,37 +1,55 @@
 #include "drone_vehicle/time_utils.hpp"
 #include "drone_vehicle/vehicle_node.hpp"
+#include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <memory>
 #include <rclcpp/logging.hpp>
 #include <rclcpp/rate.hpp>
 #include <rclcpp_action/server.hpp>
 #include <thread>
+#include <utility>
 
 namespace drone_vehicle {
 rclcpp_action::GoalResponse VehicleNode::takeoff_handle_goal(
     const rclcpp_action::GoalUUID & /*uuid*/,
     std::shared_ptr<const TakeOffAction::Goal> goal) {
+
   RCLCPP_INFO(this->get_logger(), "Received takeoff request to %.2fm",
               goal->alt_relative_m);
+
+  if (!std::isfinite(goal->alt_relative_m)) {
+    RCLCPP_WARN(this->get_logger(), "Goal alt isnt finite number");
+    return rclcpp_action::GoalResponse::REJECT;
+  }
+
   if (goal->alt_relative_m <= 0) {
     RCLCPP_WARN(this->get_logger(), "Target alt must be > 0");
     return rclcpp_action::GoalResponse::REJECT;
   }
+
+  if (goal->alt_relative_m <= takeoff_alt_tolerance_m_) {
+    RCLCPP_WARN(this->get_logger(),
+                "Target alt must be > than takeoff_alt_tolerance_m_");
+    return rclcpp_action::GoalResponse::REJECT;
+  }
+
   if (goal->alt_relative_m > max_alt_m_) {
     RCLCPP_WARN(this->get_logger(), "Target alt must be <= max alt");
     return rclcpp_action::GoalResponse::REJECT;
   }
+
   if (!link_ok()) {
     RCLCPP_WARN(this->get_logger(), "Link lost");
     return rclcpp_action::GoalResponse::REJECT;
   }
+
   if (!ready_for_pos_control()) {
     RCLCPP_WARN(this->get_logger(), "Vehicle not ready for positon control");
     return rclcpp_action::GoalResponse::REJECT;
   }
-  // TODO: single active motion goal (motion_active_ compare_exchange, last
-  // check here; RAII guard in takeoff_execute). Without it two takeoff threads
-  // can run at once.
+
   return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
 }
 
@@ -42,13 +60,26 @@ rclcpp_action::CancelResponse VehicleNode::takeoff_handle_cancel(
 }
 
 void VehicleNode::takeoff_execute(
-    const std::shared_ptr<GoalHandleTakeoff> goal_handle) {
+    const std::shared_ptr<GoalHandleTakeoff> goal_handle, uint64_t my_gen) {
+
   RCLCPP_INFO(get_logger(), "Executing takeoff");
 
   const auto goal = goal_handle->get_goal();
   auto result = std::make_shared<TakeOffAction::Result>();
   auto feedback = std::make_shared<TakeOffAction::Feedback>();
   ErrorCode err;
+
+  auto superseded = [&] { return motion_gen_.load() != my_gen; };
+  auto abort_preempted = [&] {
+    RCLCPP_WARN(get_logger(), "takeoff: preempted by newer goal");
+    result->error.code = ErrorCode::CODE_PREEMPTED;
+    result->final_alt_m = feedback->current_alt_m;
+    goal_handle->abort(result);
+  };
+
+  if (superseded()) {
+    return abort_preempted();
+  }
 
   const auto start_pose = current_pose();
   if (!start_pose) {
@@ -64,6 +95,9 @@ void VehicleNode::takeoff_execute(
     return;
   }
 
+  if (superseded()) {
+    return abort_preempted();
+  }
   if (goal_handle->is_canceling()) {
     result->error.code = ErrorCode::CODE_PREEMPTED;
     goal_handle->canceled(result);
@@ -73,6 +107,10 @@ void VehicleNode::takeoff_execute(
   arm_disarm(true, err);
   if (fail_if_error(err, goal_handle, result)) {
     return;
+  }
+
+  if (superseded()) {
+    return abort_preempted();
   }
 
   takeoff(goal->alt_relative_m, err);
@@ -98,6 +136,10 @@ void VehicleNode::takeoff_execute(
   const auto takeoff_deadline = deadline_after(takeoff_timeout_s_);
 
   while (rclcpp::ok()) {
+    if (superseded()) {
+      return abort_preempted();
+    }
+
     if (goal_handle->is_canceling()) {
       ErrorCode stop_err;
       set_mode("LOITER", stop_err);
@@ -169,11 +211,14 @@ void VehicleNode::takeoff_execute(
 
 void VehicleNode::takeoff_handle_accepted(
     const std::shared_ptr<GoalHandleTakeoff> goal_handle) {
-  if (exec_thread_.joinable()) {
-    exec_thread_.join();
-  }
-
+  const uint64_t my_gen = ++motion_gen_;
+  std::thread previous = std::move(exec_thread_);
   exec_thread_ = std::thread{
-      [this, goal_handle] { VehicleNode::takeoff_execute(goal_handle); }};
+      [this, goal_handle, my_gen, previous = std::move(previous)]() mutable {
+        if (previous.joinable()) {
+          previous.join();
+        }
+        takeoff_execute(goal_handle, my_gen);
+      }};
 }
 } // namespace drone_vehicle

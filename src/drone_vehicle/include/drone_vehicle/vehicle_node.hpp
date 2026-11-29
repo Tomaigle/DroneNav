@@ -1,5 +1,8 @@
 #pragma once
 
+#include <atomic>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -62,6 +65,8 @@ private:
   double pose_lost_timeout_s_;
   double takeoff_timeout_s_;
   double takeoff_alt_tolerance_m_;
+
+  std::atomic<uint64_t> motion_gen_{0};
 
   rclcpp::CallbackGroup::SharedPtr data_group_;
   rclcpp::CallbackGroup::SharedPtr server_group_;
@@ -131,7 +136,8 @@ private:
   void
   takeoff_handle_accepted(const std::shared_ptr<GoalHandleTakeoff> goal_handle);
 
-  void takeoff_execute(const std::shared_ptr<GoalHandleTakeoff> goal_handle);
+  void takeoff_execute(const std::shared_ptr<GoalHandleTakeoff> goal_handle,
+                       uint64_t my_gen);
 };
 
 } // namespace drone_vehicle

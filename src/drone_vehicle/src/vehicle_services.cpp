@@ -51,6 +51,7 @@ void VehicleNode::set_mode(const std::string &mode, ErrorCode &error) {
 
   if (future.wait_for(std::chrono::duration<double>(command_timeout_s_)) !=
       std::future_status::ready) {
+    client->remove_pending_request;
     return finish(get_logger(), error, ErrorCode::CODE_TIMEOUT, srv,
                   "no response from mavros");
   }
@@ -110,6 +111,7 @@ void VehicleNode::arm_disarm(bool arm, ErrorCode &error) {
 
   if (future.wait_for(std::chrono::duration<double>(command_timeout_s_)) !=
       std::future_status::ready) {
+    client->remove_pending_request;
     return finish(get_logger(), error, ErrorCode::CODE_TIMEOUT, srv,
                   "no response from mavros");
   }
@@ -140,7 +142,7 @@ void VehicleNode::takeoff(double alt, ErrorCode &error) {
   }
   if (!takeoff_client_->service_is_ready()) {
     return finish(get_logger(), error, ErrorCode::CODE_LINK_LOST, srv,
-                  "/mavros/cmd/tkaeoff not available");
+                  "/mavros/cmd/takeoff not available");
   }
   auto request = std::make_shared<MavCommandTOL::Request>();
   request->min_pitch = 0.0f;
@@ -153,6 +155,7 @@ void VehicleNode::takeoff(double alt, ErrorCode &error) {
 
   if (future.wait_for(std::chrono::duration<double>(command_timeout_s_)) !=
       std::future_status::ready) {
+    client->remove_pending_request;
     return finish(get_logger(), error, ErrorCode::CODE_TIMEOUT, srv,
                   "no response from mavros");
   }
