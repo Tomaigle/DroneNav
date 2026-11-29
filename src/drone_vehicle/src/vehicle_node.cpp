@@ -13,6 +13,15 @@
 #include <stdexcept>
 #include <string>
 
+namespace{
+template <typename T> void require_positive(const std::string &name, T value){
+  if (value <= 0) {
+    throw std::invalid_argument(name + " must be > 0, got: " +
+                                std::to_string(value));
+  }
+}
+}
+
 namespace drone_vehicle {
 
 VehicleNode::VehicleNode(const rclcpp::NodeOptions &options)
@@ -27,49 +36,18 @@ VehicleNode::VehicleNode(const rclcpp::NodeOptions &options)
   takeoff_timeout_s_ = declare_parameter("takeoff_timeout_s", 30.0);
   takeoff_alt_tolerance_m_ = declare_parameter("takeoff_alt_tolerance_m", 0.2);
 
-  if (publish_rate_hz_ <= 0.0) {
-    throw std::invalid_argument("publish_rate_hz must be > 0, got: " +
-                                std::to_string(publish_rate_hz_));
-  }
-  if (pose_timeout_s_ <= 0.0) {
-    throw std::invalid_argument("pose_timeout_s must be > 0, got: " +
-                                std::to_string(pose_timeout_s_));
-  }
-  if (state_timeout_s_ <= 0.0) {
-    throw std::invalid_argument("state_timeout_s must be > 0, got: " +
-                                std::to_string(state_timeout_s_));
-  }
-  if (command_timeout_s_ <= 0.0) {
-    throw std::invalid_argument("command_timeout_s must be > 0, got: " +
-                                std::to_string(command_timeout_s_));
-  }
-  if (battery_cells_ <= 0) {
-    throw std::invalid_argument("battery_cells must be > 0, got: " +
-                                std::to_string(battery_cells_));
-  }
-
-  if (max_alt_m_ <= 0.0) {
-    throw std::invalid_argument("max_alt_m must be > 0, got: " +
-                                std::to_string(max_alt_m_));
-  }
+  require_positive("publish_rate_hz_", publish_rate_hz_);
+  require_positive("pose_timeout_s_", pose_timeout_s_);
+  require_positive("state_timeout_s_",state_timeout_s_);
+  require_positive("command_timeout_s_", command_timeout_s_);
+  require_positive("battery_cells_", battery_cells_); 
+  require_positive("max_alt_m_", max_alt_m_);
+  require_positive("pose_lost_timeout_s_", pose_lost_timeout_s_);
+  require_positive("takeoff_timeout_s_", takeoff_timeout_s_);
+  require_positive("takeoff_alt_tolerance_m_", takeoff_alt_tolerance_m_);
 
   if (takeoff_alt_tolerance_m_ >= max_alt_m_) {
     throw std::invalid_argument("takeoff_alt_tolerance_m_ must be < max_alt_m");
-  }
-
-  if (pose_lost_timeout_s_ <= 0.0) {
-    throw std::invalid_argument("pose_lost_timeout_s_ must be > 0, got: " +
-                                std::to_string(pose_lost_timeout_s_));
-  }
-
-  if (takeoff_timeout_s_ <= 0.0) {
-    throw std::invalid_argument("takeoff_timeout_s must be > 0, got: " +
-                                std::to_string(takeoff_alt_tolerance_m_));
-  }
-
-  if (takeoff_alt_tolerance_m_ <= 0.0) {
-    throw std::invalid_argument("takeoff_alt_tolerance_m_ must be > 0, got: " +
-                                std::to_string(takeoff_alt_tolerance_m_));
   }
 
   for (const auto &[name, value] :
@@ -244,7 +222,7 @@ void VehicleNode::pose_cb(geometry_msgs::msg::PoseStamped::ConstSharedPtr msg) {
 
   std::lock_guard<std::mutex> lock(data_mutex_);
   last_pose_ = std::move(msg);
-  last_state_time_ = std::chrono::steady_clock::now();
+  last_pose_time = std::chrono::steady_clock::now();
 }
 
 void VehicleNode::battery_cb(
