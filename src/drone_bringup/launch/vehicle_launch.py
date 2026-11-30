@@ -20,10 +20,10 @@ RECORD_TOPICS = [
     "/mavros/battery",
     "/mavros/statustext/recv",
     "/rosout",
-    "vehicle/takeoff/_action/status",
-    "vehicle/takeoff/_action/feedback",
-    "mavros/extended_state",
-    "mavros/estimator_status",
+    "/vehicle/takeoff/_action/status",
+    "/vehicle/takeoff/_action/feedback",
+    "/mavros/extended_state",
+    "/mavros/estimator_status",
 ]
 
 BAG_SPLIT_S = "300"
@@ -70,6 +70,7 @@ def generate_launch_description():
             *RECORD_TOPICS,
         ],
         output="screen",
+        sigterm_timeout="15",
         condition=IfCondition(record),
     )
 
