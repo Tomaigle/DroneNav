@@ -242,10 +242,19 @@ void VehicleNode::takeoff_handle_accepted(
   std::thread previous = std::move(exec_thread_);
   exec_thread_ = std::thread{
       [this, goal_handle, my_gen, previous = std::move(previous)]() mutable {
-        if (previous.joinable()) {
+        if (previous.joinable())
           previous.join();
+        try {
+          takeoff_execute(goal_handle, my_gen);
+        } catch (const std::exception &e) {
+          RCLCPP_FATAL(get_logger(), "takeoff thread: %s", e.what());
+          try {
+            auto result = std::make_shared<TakeOffAction::Result>();
+            result->error.code = ErrorCode::CODE_NOT_SET;
+            goal_handle->abort(result);
+          } catch (...) {
+          }
         }
-        takeoff_execute(goal_handle, my_gen);
       }};
 }
 } // namespace drone_vehicle
