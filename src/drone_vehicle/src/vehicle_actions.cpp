@@ -13,6 +13,8 @@
 #include <utility>
 
 namespace drone_vehicle {
+constexpr double kOnGroundAlt_m = 0.3;
+
 rclcpp_action::GoalResponse VehicleNode::takeoff_handle_goal(
     const rclcpp_action::GoalUUID & /*uuid*/,
     std::shared_ptr<const TakeOffAction::Goal> goal) {
@@ -123,6 +125,7 @@ void VehicleNode::takeoff_execute(
     }
     result->error.code = ErrorCode::CODE_PREEMPTED;
     goal_handle->canceled(result);
+    return;
   }
 
   takeoff(goal->alt_relative_m, err);
@@ -166,7 +169,8 @@ void VehicleNode::takeoff_execute(
       }
 
       const auto pose_now = current_pose();
-      if (armed_here and pose_now and pose_now->position.z - start_alt < 0.3) {
+      if (armed_here and pose_now and
+          pose_now->position.z - start_alt < kOnGroundAlt_m) {
         ErrorCode disarm_err;
         arm_disarm(false, disarm_err);
       }

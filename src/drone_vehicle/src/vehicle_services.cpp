@@ -164,14 +164,9 @@ void VehicleNode::takeoff(double alt, ErrorCode &error) {
   request->longitude = 0.0f;
   request->altitude = alt;
 
-  auto future = takeoff_client_->async_send_request(request);
+  auto response = call_with_timeout<MavCommandTOL>(takeoff_client_, request,
+                                                   command_timeout_s_);
 
-  if (future.wait_for(std::chrono::duration<double>(command_timeout_s_)) !=
-      std::future_status::ready) {
-    return finish(get_logger(), error, ErrorCode::CODE_TIMEOUT, srv,
-                  "no response from mavros");
-  }
-  const auto response = future.get();
   if (!response->success) {
     return finish(get_logger(), error, ErrorCode::CODE_REJECTED, srv,
                   "FC refused (MAV_RESULT " + std::to_string(response->result) +

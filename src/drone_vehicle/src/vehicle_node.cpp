@@ -23,7 +23,6 @@ template <typename T> void require_positive(const std::string &name, T value) {
 } // namespace
 
 namespace drone_vehicle {
-using drone_interfaces::msg::ErrorCode;
 
 VehicleNode::VehicleNode(const rclcpp::NodeOptions &options)
     : Node("vehicle", options) {
@@ -40,11 +39,9 @@ VehicleNode::VehicleNode(const rclcpp::NodeOptions &options)
   const auto source = declare_parameter("position_source", "gps");
   if (source == "gps") {
     position_source_ = VehicleState::POSITION_SOURCE_GPS;
-  }
-  if (source == "extnav") {
+  } else if (source == "extnav") {
     position_source_ = VehicleState::POSITION_SOURCE_EXTNAV;
-  }
-  if (source == "flow") {
+  } else if (source == "flow") {
     position_source_ = VehicleState::POSITION_SOURCE_FLOW;
   } else {
     throw std::invalid_argument(

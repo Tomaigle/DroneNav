@@ -38,7 +38,6 @@ public:
   explicit VehicleNode(
       const rclcpp::NodeOptions &options = rclcpp::NodeOptions());
 
-  std::thread exec_thread_;
   ~VehicleNode() override;
 
 private:
@@ -56,6 +55,8 @@ private:
   using GoalHandleTakeoff = rclcpp_action::ServerGoalHandle<TakeOffAction>;
 
   using SteadyTp = std::chrono::steady_clock::time_point;
+
+  std::thread exec_thread_;
 
   double publish_rate_hz_;
   double pose_timeout_s_;
@@ -98,7 +99,7 @@ private:
   SteadyTp last_pose_time_{};
   SteadyTp last_battery_time_{};
 
-  uint8_t position_source_;
+  uint8_t position_source_{VehicleState::POSITION_SOURCE_NONE};
 
   std::mutex data_mutex_;
 
