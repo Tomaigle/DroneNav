@@ -134,7 +134,7 @@ void VehicleNode::takeoff_execute(
     if (armed_here) {
       arm_disarm(false, disarm_err);
     } else {
-      set_mode("LOITER", disarm_err);
+      set_mode("BRAKE", disarm_err);
     }
 
     result->error = err;
@@ -144,7 +144,7 @@ void VehicleNode::takeoff_execute(
 
   auto hold_and_abort = [&](uint8_t code, const char *why) {
     ErrorCode stop_err;
-    set_mode("LOITER", stop_err);
+    set_mode("BRAKE", stop_err);
     RCLCPP_ERROR(get_logger(), "takeoff: %s", why);
     result->error.code = code;
     result->final_alt_m = feedback->current_alt_m;
@@ -162,10 +162,10 @@ void VehicleNode::takeoff_execute(
 
     if (goal_handle->is_canceling()) {
       ErrorCode stop_err;
-      set_mode("LOITER", stop_err);
+      set_mode("BRAKE", stop_err);
       if (stop_err.code != ErrorCode::CODE_OK) {
         RCLCPP_ERROR(get_logger(),
-                     "takeoff cancel: LOITER failed, pilot take over");
+                     "takeoff cancel: BRAKE failed, pilot take over");
       }
 
       const auto pose_now = current_pose();
